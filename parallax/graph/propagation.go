@@ -24,8 +24,8 @@ func (rp *RiskPropagator) PropagateRisk(ctx context.Context, userID string) floa
 }
 
 func (rp *RiskPropagator) dfsRisk(ctx context.Context, nodeID string, visited map[string]bool, hop int, decay float64) float64 {
-	if hop > 3 {
-		return 0.0 // Beyond hop 3: ignored
+	if hop > 3 || rp.engine == nil {
+		return 0.0 // Beyond hop 3 or uninitialized engine
 	}
 
 	visited[nodeID] = true

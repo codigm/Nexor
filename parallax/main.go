@@ -92,7 +92,7 @@ func main() {
 
 	// 4. Initialize Engines
 	graphEngine := graph.NewNeo4jEngine(neo4jDriver)
-	riskPropagator := &graph.RiskPropagator{} // Currently empty struct in graph package
+	riskPropagator := graph.NewRiskPropagator(graphEngine)
 
 	// Initialize embedded FLUX executor as mock for behavioral fingerprinting
 	fluxExecutor := query.NewExecutor()

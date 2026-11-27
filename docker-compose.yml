@@ -163,6 +163,7 @@ services:
     container_name: helios-bank
     ports:
       - "8081:8080"
+      - "30003:8080"
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       - KAFKA_BROKERS=kafka:9092
@@ -273,6 +274,7 @@ services:
     container_name: flux-core
     ports:
       - "4000:4000"
+      - "30001:4000"
     environment:
       - REDIS_ADDR=redis:6379
       - KAFKA_BROKERS=kafka:9092
@@ -322,6 +324,19 @@ services:
       - NODE_ENV=development
     depends_on:
       - flux-core
+    logging: *default-logging
+
+  gateway:
+    image: nginx:alpine
+    container_name: nexor-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - dashboard
+      - flux-core
+      - nexor-api
     logging: *default-logging
 
 volumes:

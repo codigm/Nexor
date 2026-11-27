@@ -1,7 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = 'http://localhost:30001';
+const isLocalhost = typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const getSocketUrl = () => {
+  if (typeof window === 'undefined') return 'http://localhost:4000';
+  if (import.meta.env.VITE_SOCKET_URL) return import.meta.env.VITE_SOCKET_URL;
+  if (window.location.port === '5173') return 'http://localhost:4000';
+  if (window.location.port === '30000') return 'http://localhost:30001';
+  return window.location.origin;
+};
+
+const SOCKET_URL = getSocketUrl();
+
+const DEMO_ACCOUNTS = ['HELIOS001', 'HELIOS002', 'ORION001', 'ORION003', 'VESPER001', 'VESPER002'];
+const DEMO_DESCRIPTIONS = [
+  'Inter-bank RTGS liquidity settlement',
+  'Treasury bond clearing',
+  'Cross-bank NEFT batch transfer',
+  'Corporate vendor settlement',
+  'Merchant FX settlement'
+];
+
+const createSimulatedTx = (overrides = {}) => {
+  const sender = overrides.senderAccount || DEMO_ACCOUNTS[Math.floor(Math.random() * DEMO_ACCOUNTS.length)];
+  let receiver = overrides.receiverAccount || DEMO_ACCOUNTS[Math.floor(Math.random() * DEMO_ACCOUNTS.length)];
+  while (receiver === sender) {
+    receiver = DEMO_ACCOUNTS[Math.floor(Math.random() * DEMO_ACCOUNTS.length)];
+  }
+  const amount = overrides.amount ?? (Math.random() > 0.45
+    ? Math.floor(10000 + Math.random() * 45000)
+    : Math.floor(1000 + Math.random() * 8500));
+  const fraudScore = Math.floor(5 + Math.random() * 20);
+  return {
+    transactionId: crypto.randomUUID ? crypto.randomUUID() : `tx-${Date.now()}`,
+    senderAccount: sender,
+    receiverAccount: receiver,
+    amount,
+    currency: 'INR',
+    description: overrides.description || DEMO_DESCRIPTIONS[Math.floor(Math.random() * DEMO_DESCRIPTIONS.length)],
+    fraudScore,
+    decision: 'SAFE',
+  };
+};
 
 // ─── Icons ────────────────────────────────────────────
 const IconActivity = () => (
@@ -84,6 +126,7 @@ const fmt = new Intl.NumberFormat('en-IN', {
 
 export default function App() {
   const [isConnected, setIsConnected] = useState(false);
+  const [isDemoMode, setIsDemoMode] = useState(!isLocalhost && !import.meta.env.VITE_SOCKET_URL);
   const [transactions, setTransactions] = useState([]);
   const [stats, setStats] = useState({ totalVolume: 0, txCount: 0, rtgsCount: 0, neftCount: 0 });
   const [chartData, setChartData] = useState([]);
@@ -94,31 +137,76 @@ export default function App() {
     description: 'Dashboard Transfer'
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [lastTxStatus, setLastTxStatus] = useState(null); // 'success' | 'error'
+  const [lastTxStatus, setLastTxStatus] = useState(null); // 'success' | 'demo' | 'error'
+
+  const pushTransaction = (tx) => {
+    setTransactions(prev => [tx, ...prev].slice(0, 60));
+    setStats(prev => ({
+      totalVolume: prev.totalVolume + (tx.amount || 0),
+      txCount: prev.txCount + 1,
+      rtgsCount: prev.rtgsCount + (tx.amount >= 10000 ? 1 : 0),
+      neftCount: prev.neftCount + (tx.amount < 10000 ? 1 : 0),
+    }));
+    setChartData(prev => {
+      const now = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const last = prev[prev.length - 1];
+      if (last && last.time === now) {
+        return [...prev.slice(0, -1), { ...last, volume: last.volume + (tx.amount || 0) }];
+      }
+      return [...prev, { time: now, volume: tx.amount || 0 }].slice(-20);
+    });
+  };
 
   useEffect(() => {
-    const socket = io(SOCKET_URL);
-    socket.on('connect', () => setIsConnected(true));
-    socket.on('disconnect', () => setIsConnected(false));
-    socket.on('transaction', (tx) => {
-      setTransactions(prev => [tx, ...prev].slice(0, 60));
-      setStats(prev => ({
-        totalVolume: prev.totalVolume + (tx.amount || 0),
-        txCount: prev.txCount + 1,
-        rtgsCount: prev.rtgsCount + (tx.amount >= 10000 ? 1 : 0),
-        neftCount: prev.neftCount + (tx.amount < 10000 ? 1 : 0),
-      }));
-      setChartData(prev => {
-        const now = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const last = prev[prev.length - 1];
-        if (last && last.time === now) {
-          return [...prev.slice(0, -1), { ...last, volume: last.volume + (tx.amount || 0) }];
-        }
-        return [...prev, { time: now, volume: tx.amount || 0 }].slice(-20);
-      });
+    if (!isLocalhost && !import.meta.env.VITE_SOCKET_URL) {
+      setIsDemoMode(true);
+      return;
+    }
+
+    const socket = io(SOCKET_URL, {
+      reconnectionAttempts: 2,
+      timeout: 2000,
     });
-    return () => socket.disconnect();
+
+    const fallbackTimer = setTimeout(() => {
+      if (!socket.connected) {
+        setIsDemoMode(true);
+      }
+    }, 2000);
+
+    socket.on('connect', () => {
+      clearTimeout(fallbackTimer);
+      setIsConnected(true);
+      setIsDemoMode(false);
+    });
+
+    socket.on('disconnect', () => setIsConnected(false));
+    socket.on('connect_error', () => {
+      setIsConnected(false);
+      setIsDemoMode(true);
+    });
+    socket.on('transaction', pushTransaction);
+
+    return () => {
+      clearTimeout(fallbackTimer);
+      socket.disconnect();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isDemoMode || isConnected) return;
+
+    // Seed initial realistic transactions so the dashboard feels alive immediately
+    for (let i = 0; i < 4; i++) {
+      pushTransaction(createSimulatedTx());
+    }
+
+    const interval = setInterval(() => {
+      pushTransaction(createSimulatedTx());
+    }, 3500);
+
+    return () => clearInterval(interval);
+  }, [isDemoMode, isConnected]);
 
   const isRTGS = parseFloat(formData.amount) >= 10000;
 
@@ -126,9 +214,31 @@ export default function App() {
     e.preventDefault();
     setIsSubmitting(true);
     setLastTxStatus(null);
+
+    if (isDemoMode && !isConnected) {
+      setTimeout(() => {
+        pushTransaction(createSimulatedTx({
+          senderAccount: formData.senderAccount,
+          receiverAccount: formData.receiverAccount,
+          amount: parseFloat(formData.amount),
+          description: formData.description || 'Simulated Saga Settlement',
+        }));
+        setLastTxStatus('demo');
+        setIsSubmitting(false);
+        setTimeout(() => setLastTxStatus(null), 3500);
+      }, 350);
+      return;
+    }
+
     try {
-      // Call helios-bank directly — it publishes to Kafka → entire pipeline processes it
-      const res = await fetch('http://localhost:30003/api/transfer', {
+      // Route to gateway or helios-bank depending on runtime mode
+      const getTransferEndpoint = () => {
+        if (typeof window === 'undefined') return 'http://localhost:8080/helios/api/transfer';
+        if (window.location.port === '5173') return 'http://localhost:8080/helios/api/transfer';
+        if (window.location.port === '30000') return 'http://localhost:30003/api/transfer';
+        return `${window.location.origin}/helios/api/transfer`;
+      };
+      const res = await fetch(getTransferEndpoint(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -164,10 +274,16 @@ export default function App() {
           <div className="header-subtitle">Central Bank Real-Time Gross Settlement Platform</div>
         </div>
         <div className="header-right">
-          <div className={`status-badge ${isConnected ? '' : 'disconnected'}`}>
-            <div className={`status-dot ${isConnected ? 'active' : ''}`}
-              style={{ background: isConnected ? 'var(--accent-green)' : 'var(--accent-red)' }} />
-            {isConnected ? 'Live Stream' : 'Disconnected'}
+          <div className={`status-badge ${isConnected || isDemoMode ? '' : 'disconnected'}`}>
+            <div className={`status-dot ${isConnected || isDemoMode ? 'active' : ''}`}
+              style={{
+                background: isConnected
+                  ? 'var(--accent-green)'
+                  : isDemoMode
+                    ? 'var(--accent-purple)'
+                    : 'var(--accent-red)'
+              }} />
+            {isConnected ? 'Live Stream' : isDemoMode ? 'Interactive Demo' : 'Disconnected'}
           </div>
         </div>
       </header>
@@ -207,6 +323,9 @@ export default function App() {
               Initiate Transfer
               {lastTxStatus === 'success' && (
                 <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--accent-green)' }}>✓ Transfer submitted</span>
+              )}
+              {lastTxStatus === 'demo' && (
+                <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--accent-purple)' }}>✓ Settled (Simulated Saga • Fraud Check: SAFE)</span>
               )}
               {lastTxStatus === 'error' && (
                 <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--accent-red)' }}>✕ Transfer failed — is the API running?</span>

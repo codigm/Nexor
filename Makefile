@@ -1,16 +1,20 @@
 .PHONY: all up down build test demo logs clean
 
-# Define docker-compose command
-DC = docker-compose
+# Define docker-compose command (auto-detect podman-compose, docker-compose, or podman compose)
+DC ?= $(shell if command -v docker-compose >/dev/null 2>&1; then echo docker-compose; \
+	elif command -v podman-compose >/dev/null 2>&1; then echo podman-compose; \
+	elif command -v docker >/dev/null 2>&1; then echo "docker compose"; \
+	elif command -v podman >/dev/null 2>&1; then echo "podman compose"; \
+	else echo docker-compose; fi)
 
 # Default target
 all: build up
 
-# Bring up Phase 1 & 2 services in detached mode
+# Bring up all services in detached mode
 up:
 	@echo "Starting NEXOR infrastructure..."
-	$(DC) up -d postgres redis zookeeper kafka prometheus grafana helios-bank orion-bank vesper-bank perihelion-core nexor-api synapse-core flux-core parallax-core dashboard
-	@echo "Phase 1 & 2 services and dashboard started."
+	$(DC) up -d postgres redis neo4j zookeeper kafka prometheus grafana jaeger helios-bank orion-bank vesper-bank perihelion-core nexor-api synapse-core flux-core parallax-core dashboard gateway
+	@echo "All services and dashboard started."
 
 # Bring down all services
 down:
@@ -35,26 +39,14 @@ test:
 demo:
 	@echo "Running end-to-end NEXOR demo transaction (via API Gateway)..."
 	@echo "Sending RTGS request (>= 10,000 INR)..."
-	curl -X POST http://localhost:8080/helios/api/transfer \
+	curl -s -X POST http://localhost:8080/helios/api/transfer \
 		-H "Content-Type: application/json" \
-		-d '{ \
-			"senderAccount": "HELIOS001", \
-			"receiverAccount": "ORION001", \
-			"amount": 15000.00, \
-			"currency": "INR", \
-			"description": "Demo RTGS cross-bank transfer" \
-		}'
+		-d '{"senderAccount":"HELIOS001","receiverAccount":"ORION001","amount":15000.00,"currency":"INR","description":"Demo RTGS cross-bank transfer"}'
 	@echo "\n\nSending NEFT request (< 10,000 INR)..."
-	curl -X POST http://localhost:8080/helios/api/transfer \
+	curl -s -X POST http://localhost:8080/helios/api/transfer \
 		-H "Content-Type: application/json" \
-		-d '{ \
-			"senderAccount": "HELIOS002", \
-			"receiverAccount": "VESPER001", \
-			"amount": 5000.00, \
-			"currency": "INR", \
-			"description": "Demo NEFT cross-bank transfer" \
-		}'
-	@echo "\nTransactions submitted. Check Grafana (http://localhost:3000) for real-time observability."
+		-d '{"senderAccount":"HELIOS002","receiverAccount":"VESPER001","amount":5000.00,"currency":"INR","description":"Demo NEFT cross-bank transfer"}'
+	@echo "\n\nTransactions submitted. Check Grafana (http://localhost:3000) for real-time observability."
 
 # Tail Phase 1 & 2 logs
 logs:

@@ -2,20 +2,77 @@ package scoring
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/nexor/parallax/graph"
 )
 
 type Transaction struct {
-	ID          string
-	SenderID    string
-	ReceiverID  string
-	Amount      float64
-	Timestamp   time.Time
-	DeviceID    string
-	MerchantID  string
-	Location    Location
+	ID         string    `json:"transactionId"`
+	SenderID   string    `json:"senderAccount"`
+	ReceiverID string    `json:"receiverAccount"`
+	Amount     float64   `json:"amount"`
+	Timestamp  time.Time `json:"-"`
+	DeviceID   string    `json:"deviceId,omitempty"`
+	MerchantID string    `json:"merchantId,omitempty"`
+	Location   Location  `json:"location,omitempty"`
+}
+
+func (t *Transaction) UnmarshalJSON(data []byte) error {
+	aux := struct {
+		TxID       string          `json:"transactionId"`
+		AltID      string          `json:"id"`
+		SenderAcct string          `json:"senderAccount"`
+		AltSender  string          `json:"senderId"`
+		RecvAcct   string          `json:"receiverAccount"`
+		AltRecv    string          `json:"receiverId"`
+		Amount     float64         `json:"amount"`
+		RawTime    json.RawMessage `json:"timestamp"`
+		DeviceID   string          `json:"deviceId"`
+		MerchantID string          `json:"merchantId"`
+		Location   Location        `json:"location"`
+	}{}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if aux.TxID != "" {
+		t.ID = aux.TxID
+	} else {
+		t.ID = aux.AltID
+	}
+	if aux.SenderAcct != "" {
+		t.SenderID = aux.SenderAcct
+	} else {
+		t.SenderID = aux.AltSender
+	}
+	if aux.RecvAcct != "" {
+		t.ReceiverID = aux.RecvAcct
+	} else {
+		t.ReceiverID = aux.AltRecv
+	}
+	t.Amount = aux.Amount
+	t.DeviceID = aux.DeviceID
+	t.MerchantID = aux.MerchantID
+	t.Location = aux.Location
+
+	if len(aux.RawTime) > 0 {
+		var sec float64
+		if err := json.Unmarshal(aux.RawTime, &sec); err == nil {
+			t.Timestamp = time.Unix(int64(sec), int64((sec-float64(int64(sec)))*1e9))
+		} else {
+			var str string
+			if err := json.Unmarshal(aux.RawTime, &str); err == nil {
+				if parsed, err := time.Parse(time.RFC3339, str); err == nil {
+					t.Timestamp = parsed
+				}
+			}
+		}
+	}
+	if t.Timestamp.IsZero() {
+		t.Timestamp = time.Now()
+	}
+	return nil
 }
 
 type Location struct {
